@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+  <title>Pintura VR — Estudio Bonito</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #141824; font-family: system-ui, sans-serif; }
+    #hud {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      color: #f8fafc; background: rgba(15,23,42,.82); padding: 8px 14px;
+      border-radius: 999px; font-size: 13px; z-index: 10; text-align: center;
+    }
+    #bar {
+      position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px;
+      background: rgba(15,23,42,.88); border-radius: 14px; z-index: 10; align-items: center;
+    }
+    .swatch { width: 26px; height: 26px; border-radius: 6px; border: 2px solid #fff6; cursor: pointer; padding: 0; }
+    .btn { padding: 6px 10px; border-radius: 8px; border: 0; font-weight: 700; cursor: pointer; color: #fff; background: #334155; }
+    .btn.clear { background: #e11d48; }
+  </style>
+</head>
+<body>
+  <div id="hud">VR: gira la cabeza para voltear • PC: clic izq. pinta, clic der./Q/E voltea • Sin guardado</div>
+  <div id="bar"></div>
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.169.0/build/three.module.js";
+    import { VRButton } from "https://unpkg.com/three@0.169.0/examples/jsm/webxr/VRButton.js";
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1b2232);
+    scene.fog = new THREE.Fog(0x1b2232, 6, 14);
+
+    // Rig fijo: sin caminar, pero permite voltear con la cabeza en VR o con yaw en PC
+    const rig = new THREE.Group();
+    rig.position.set(0, 0, 0);
+    scene.add(rig);
+
+    const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.02, 40);
+    camera.position.set(0, 1.55, 0);
+    rig.add(camera);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.xr.enabled = true;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+    document.body.appendChild(VRButton.createButton(renderer));
+
+    // Iluminación cálida de estudio
+    scene.add(new THREE.HemisphereLight(0xfff7ed, 0x334155, 1.25));
+    const keyLight = new THREE.DirectionalLight(0xffedd5, 1.35);
+    keyLight.position.set(2.5, 4.2, 2.2);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    scene.add(keyLight);
+
+    const lampGlow = new THREE.PointLight(0xfde68a, 1.1, 7);
+    lampGlow.position.set(0, 3.05, -1.2);
+    scene.add(lampGlow);
+
+    // Piso de madera clara
+    const woodCanvas = document.createElement("canvas");
+    woodCanvas.width = 256; woodCanvas.height = 256;
+    const wctx = woodCanvas.getContext("2d");
+    wctx.fillStyle = "#8d6748";
+    wctx.fillRect(0, 0, 256, 256);
+    wctx.fillStyle = "rgba(45,25,10,0.18)";
+    for (let y = 0; y < 256; y += 32) wctx.fillRect(0, y, 256, 3);
+    const woodTex = new THREE.CanvasTexture(woodCanvas);
+    woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+    woodTex.repeat.set(5, 5);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(11, 11),
+      new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Paredes crema + zócalo oscuro + lámpara colgante
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1ece1, side: THREE.BackSide, roughness: 0.9 });
+    const room = new THREE.Mesh(new THREE.BoxGeometry(9.5, 4.4, 9.5), wallMat);
+    room.position.y = 2.2;
+    scene.add(room);
+
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(9.46, 0.22, 9.46),
+      new THREE.MeshStandardMaterial({ color: 0x3b2f2f, side: THREE.BackSide, roughness: 0.7 })
+    );
+    trim.position.y = 0.11;
+    scene.add(trim);
+
+    const rug = new THREE.Mesh(
+      new THREE.CircleGeometry(1.35, 48),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.9 })
+    );
+    rug.rotation.x = -Math.PI / 2;
+    rug.position.y = 0.01;
+    rug.receiveShadow = true;
+    scene.add(rug);
+
+    const shade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45, 0.28, 28, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, side: THREE.DoubleSide, roughness: 0.5 })
+    );
+    shade.position.set(0, 3.25, -1.2);
+    scene.add(shade);
+
+    // Plantas decorativas en las esquinas
+    const potMat = new THREE.MeshStandardMaterial({ color: 0xc26d4a, roughness: 0.75 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.65 });
+    [[-2.5, -2.2], [2.5, -2.2], [-2.5, 2.2], [2.5, 2.2]].forEach(([px, pz]) => {
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.36, 16), potMat);
+      pot.position.set(px, 0.18, pz);
+      pot.castShadow = true;
+      const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 1), leafMat);
+      bush.position.set(px, 0.55, pz);
+      bush.castShadow = true;
+      scene.add(pot, bush);
+    });
+
+    // Cuadro con caballete
+    const W = 1.6, H = 1.05, CW = 1024, CH = 672;
+    const canvas = document.createElement("canvas");
+    canvas.width = CW; canvas.height = CH;
+    const ctx = canvas.getContext("2d");
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const clearBoard = () => { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, CW, CH); tex.needsUpdate = true; };
+    clearBoard();
+
+    const boardGroup = new THREE.Group();
+    boardGroup.position.set(0, 1.48, -1.55);
+    scene.add(boardGroup);
+
+    const boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex }));
+    boardMesh.position.z = 0.025;
+    boardGroup.add(boardMesh);
+
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(W + 0.14, H + 0.14, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.55 })
+    );
+    frame.castShadow = true;
+    boardGroup.add(frame);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x3f2716, roughness: 0.65 });
+    [-0.58, 0.58].forEach((lx) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.52, 0.06), legMat);
+      leg.position.set(lx, -0.78, -0.02);
+      boardGroup.add(leg);
+    });
+
+    // 8 bloques de colores
+    const COLORS = [
+      ["Azul", "#2563eb"], ["Rojo", "#dc2626"], ["Rosa", "#ec4899"], ["Blanco", "#ffffff"],
+      ["Café", "#7c4a2d"], ["Negro", "#111111"], ["Amarillo", "#facc15"], ["Verde", "#16a34a"]
+    ];
+    const swatches = [];
+    const palette = new THREE.Group();
+    palette.position.set(-1.14, 1.48, -1.32);
+    palette.rotation.y = 0.35;
+    scene.add(palette);
+    palette.add(new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.04, 0.04), new THREE.MeshStandardMaterial({ color: 0x2b3446 })));
+    COLORS.forEach(([, hex], i) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(0.145, 0.145, 0.12),
+        new THREE.MeshStandardMaterial({ color: hex, roughness: 0.25, emissive: hex, emissiveIntensity: 0.08 })
+      );
+      m.position.set(i % 2 ? 0.1 : -0.1, 0.26 - Math.floor(i / 2) * 0.21, 0.05);
+      m.userData.hex = hex;
+      m.castShadow = true;
+      palette.add(m);
+      swatches.push(m);
+    });
+
+    const clearCube = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.18, 0.13),
+      new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0x9f1239, emissiveIntensity: 0.2 })
+    );
+    clearCube.position.set(1.14, 1.48, -1.32);
+    clearCube.rotation.y = -0.35;
+    scene.add(clearCube);
+
+    let brush = 20;
+    const makeHand = (idx, hex) => {
+      const ctrl = renderer.xr.getController(idx);
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(0.048, 22, 22),
+        new THREE.MeshStandardMaterial({ color: hex, roughness: 0.2, emissive: hex, emissiveIntensity: 0.18 })
+      );
+      ctrl.add(sphere);
+      rig.add(ctrl);
+      return { ctrl, sphere, color: hex, prev: null, cd: 0 };
+    };
+    const hands = [makeHand(0, "#2563eb"), makeHand(1, "#ec4899")];
+
+    const bar = document.getElementById("bar");
+    COLORS.forEach(([name, hex]) => {
+      const b = document.createElement("button");
+      b.className = "swatch"; b.style.background = hex; b.title = name;
+      b.onclick = () => hands.forEach((h) => { h.color = hex; h.sphere.material.color.set(hex); h.sphere.material.emissive.set(hex); });
+      bar.appendChild(b);
+    });
+    const bMinus = Object.assign(document.createElement("button"), { className: "btn", textContent: "-", onclick: () => { brush = Math.max(6, brush - 6); } });
+    const bPlus  = Object.assign(document.createElement("button"), { className: "btn", textContent: "+", onclick: () => { brush = Math.min(48, brush + 6); } });
+    const bClear = Object.assign(document.createElement("button"), { className: "btn clear", textContent: "Borrar", onclick: clearBoard });
+    bar.append(bMinus, bPlus, bClear);
+
+    // Voltear a los lados en PC (clic derecho arrastrar + Q/E)
+    let lookDrag = false, lastX = 0, yaw = 0;
+    const keys = new Set();
+    window.addEventListener("keydown", (e) => keys.add(e.key.toLowerCase()));
+    window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+    renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
+    renderer.domElement.addEventListener("pointerdown", (e) => {
+      if (e.button === 2) { lookDrag = true; lastX = e.clientX; }
+    });
+    window.addEventListener("pointerup", () => { lookDrag = false; });
+    window.addEventListener("pointermove", (e) => {
+      if (lookDrag && !renderer.xr.isPresenting) {
+        yaw -= (e.clientX - lastX) * 0.006;
+        lastX = e.clientX;
+        rig.rotation.y = yaw;
+      }
+      if ((e.buttons & 1) === 0 || renderer.xr.isPresenting) { deskPrev = null; return; }
+      ptr.x = (e.clientX / innerWidth) * 2 - 1;
+      ptr.y = -(e.clientY / innerHeight) * 2 + 1;
+      ray.setFromCamera(ptr, camera);
+      const hit = ray.intersectObject(boardMesh)[0];
+      if (!hit) { deskPrev = null; return; }
+      const x = hit.uv.x * CW, y = (1 - hit.uv.y) * CH;
+      ctx.strokeStyle = hands[0].color; ctx.lineWidth = brush; ctx.lineCap = "round";
+      ctx.beginPath();
+      if (deskPrev) ctx.moveTo(deskPrev.x, deskPrev.y); else ctx.moveTo(x, y);
+      ctx.lineTo(x, y); ctx.stroke(); tex.needsUpdate = true;
+      deskPrev = { x, y };
+    });
+
+    const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+    let deskPrev = null;
+    const pHand = new THREE.Vector3(), pObj = new THREE.Vector3(), pLocal = new THREE.Vector3();
+    const clock = new THREE.Clock();
+
+    renderer.xr.addEventListener("sessionstart", () => {
+      rig.rotation.y = 0;
+      document.getElementById("hud").style.display = bar.style.display = "none";
+    });
+    renderer.xr.addEventListener("sessionend", () => {
+      document.getElementById("hud").style.display = "block";
+      bar.style.display = "flex";
+    });
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      if (!renderer.xr.isPresenting) {
+        if (keys.has("q")) yaw += 1.6 * dt;
+        if (keys.has("e")) yaw -= 1.6 * dt;
+        rig.rotation.y = yaw;
+      }
+
+      for (const h of hands) {
+        if (h.cd > 0) h.cd -= dt;
+        h.ctrl.getWorldPosition(pHand);
+        for (const s of swatches) {
+          s.getWorldPosition(pObj);
+          if (pHand.distanceTo(pObj) < 0.12 && h.cd <= 0) {
+            h.color = s.userData.hex;
+            h.sphere.material.color.set(h.color);
+            h.sphere.material.emissive.set(h.color);
+            h.cd = 0.2;
+          }
+        }
+        clearCube.getWorldPosition(pObj);
+        if (pHand.distanceTo(pObj) < 0.16 && h.cd <= 0) { clearBoard(); h.cd = 0.35; }
+
+        pLocal.copy(pHand); boardMesh.worldToLocal(pLocal);
+        const u = pLocal.x / W + 0.5, v = 0.5 - pLocal.y / H;
+        if (Math.abs(pLocal.z) < 0.08 && u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+          const x = u * CW, y = v * CH;
+          ctx.strokeStyle = h.color; ctx.lineWidth = brush; ctx.lineCap = "round";
+          ctx.beginPath();
+          if (h.prev) ctx.moveTo(h.prev.x, h.prev.y); else ctx.moveTo(x, y);
+          ctx.lineTo(x, y); ctx.stroke(); tex.needsUpdate = true;
+          h.prev = { x, y };
+        } else h.prev = null;
+      }
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
